@@ -214,7 +214,17 @@ async function handleMcpRequest(
 function createHttpServer(s2sSecret: string): HttpServer {
   const server = createNodeHttpServer(async (req, res) => {
     // CORS headers for browser clients
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS?.trim();
+    if (allowedOrigins) {
+      const vary = String(res.getHeader('Vary') ?? '').split(',');
+      if (!vary.some((field) => field.trim().toLowerCase() === 'origin')) {
+        res.appendHeader('Vary', 'Origin');
+      }
+      const origin = req.headers.origin;
+      if (origin && origin !== '*' && allowedOrigins.split(',').some((entry) => entry.trim() === origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+      }
+    }
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',

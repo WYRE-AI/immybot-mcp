@@ -35,6 +35,7 @@ const ENV_CLIENT_ID = 'env-client-must-not-leak';
 const ENV_CLIENT_SECRET = 'env-secret-must-not-leak';
 
 const ENV_KEYS = [
+  'CORS_ALLOWED_ORIGINS',
   'CONDUIT_S2S_SECRET',
   'MCP_ALLOW_INSECURE_DEV',
   'MCP_HTTP_PORT',
@@ -75,6 +76,7 @@ function exitSpy() {
 }
 
 interface HttpResult {
+  headers: Headers;
   status: number;
   body: string;
 }
@@ -93,7 +95,7 @@ function sendHttp(options: {
       body: options.body,
     });
     req.then(async (res) => {
-      resolve({ status: res.status, body: await res.text() });
+      resolve({ status: res.status, headers: res.headers, body: await res.text() });
     }).catch(reject);
   });
 }
@@ -146,6 +148,7 @@ beforeEach(() => {
   process.env.MCP_HTTP_PORT = '0';
   process.env.MCP_HTTP_HOST = '127.0.0.1';
   process.env.LOG_LEVEL = 'info';
+  delete process.env.CORS_ALLOWED_ORIGINS;
   delete process.env.CONDUIT_S2S_SECRET;
   delete process.env.MCP_ALLOW_INSECURE_DEV;
   delete process.env.AUTH_MODE;
@@ -174,6 +177,57 @@ afterEach(async () => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
+});
+
+describe('HTTP CORS', () => {
+  const allowed = 'https://claude.ai, https://example.com';
+  const claude = 'https://claude.ai';
+
+  beforeEach(() => {
+    process.env.CONDUIT_S2S_SECRET = S2S_SECRET;
+  });
+
+  it.each([
+    [undefined, claude, null, false],
+    ['   ', claude, null, false],
+    [allowed, undefined, null, true],
+    [allowed, claude, claude, true],
+    [allowed, 'https://example.com', 'https://example.com', true],
+    [allowed, 'https://evil.example', null, true],
+    [allowed, 'https://CLAUDE.ai', null, true],
+    ['*', '*', null, true],
+    ['*', claude, null, true],
+  ] as const)('handles allowlist %s and Origin %s on /health', async (list, origin, expected, varies) => {
+    if (list !== undefined) process.env.CORS_ALLOWED_ORIGINS = list;
+    const { port } = await listen();
+    const { status, headers } = await sendHttp({
+      port, method: 'GET', path: '/health', headers: origin ? { origin } : {},
+    });
+    expect(status).toBe(200);
+    expect(headers.get('access-control-allow-origin')).toBe(expected);
+    const vary = headers.get('vary')?.toLowerCase().split(',').map((field) => field.trim()) ?? [];
+    expect(vary.filter((field) => field === 'origin')).toHaveLength(varies ? 1 : 0);
+  });
+
+  it.each([
+    ['OPTIONS', '/mcp', 200],
+    ['POST', '/mcp', 401],
+    ['GET', '/missing', 404],
+  ] as const)('echoes allowed origins on %s %s (%i)', async (method, path, status) => {
+    process.env.CORS_ALLOWED_ORIGINS = allowed;
+    const { port } = await listen();
+    const response = await sendHttp({
+      port, method, path,
+      headers: method === 'OPTIONS'
+        ? { origin: claude, 'access-control-request-method': 'POST' }
+        : { origin: claude },
+    });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('access-control-allow-origin')).toBe(claude);
+    expect(response.headers.get('vary')).toContain('Origin');
+    expect(response.headers.get('access-control-allow-methods')).toBe('POST, OPTIONS');
+    expect(response.headers.get('access-control-allow-headers')).toContain('x-gateway-s2s');
+  });
 });
 
 describe('HTTP startup', () => {
@@ -443,12 +497,14 @@ describe('HTTP /mcp authentication', () => {
     const logs = captureStderr();
     const exit = exitSpy();
     try {
+      process.env.CORS_ALLOWED_ORIGINS = 'https://claude.ai';
       const server = await listen();
       const response = await sendHttp({
         port: server.port,
         method: 'POST',
         path: '/mcp',
         headers: mcpHeaders({
+          origin: 'https://claude.ai',
           'x-gateway-s2s': mintS2sHeader(S2S_SECRET),
           ...headerCreds,
         }),
@@ -456,6 +512,7 @@ describe('HTTP /mcp authentication', () => {
       });
 
       expect(response.status).toBe(200);
+      expect(response.headers.get('access-control-allow-origin')).toBe('https://claude.ai');
       assertNoSecrets(response.body);
       const payload = JSON.parse(response.body) as {
         result?: { content?: Array<{ text?: string }> };

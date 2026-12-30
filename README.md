@@ -159,6 +159,7 @@ Copy [`.env.example`](.env.example) and set the variables below.
 |----------|---------|-------------|
 | `AUTH_MODE` | `direct` | Set to `gateway` for WYRE MCP Gateway. Gateway mode requires the four `x-immybot-*` credential headers on each `/mcp` request and never falls back to `IMMYBOT_*`. The Docker image and Compose default to `gateway`. |
 | `MCP_TRANSPORT` | `stdio` | Transport mode (`http` or `stdio`) |
+| `CORS_ALLOWED_ORIGINS` | unset | HTTP echoes a browser Origin only if it matches a comma-separated list entry exactly, including case. By default, HTTP sends no `Access-Control-Allow-Origin` header. |
 | `MCP_HTTP_PORT` | `8080` | HTTP server port |
 | `MCP_HTTP_HOST` | `0.0.0.0` when a real `CONDUIT_S2S_SECRET` is set and this is unset; `127.0.0.1` for the insecure-dev bypass | Bind address. A configured secret honors this value, including `0.0.0.0`, so container deploys stay reachable. The image and Compose set `0.0.0.0`. |
 | `CONDUIT_S2S_SECRET` | — | Required for HTTP. HMAC secret checked against `X-Gateway-S2S` on `/mcp`. Generate with `openssl rand -hex 32`. If empty or a known placeholder, the HTTP server logs an error and exits non-zero. The value is never logged. |
